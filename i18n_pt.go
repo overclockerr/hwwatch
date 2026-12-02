@@ -13,10 +13,13 @@ var ptBR = map[string]string{
 	"CRITICAL": "CRÍTICO",
 
 	// startup, check and internal messages
-	"hwwatch %s: %d eBPF hooks active, %d unavailable (kernel %s)":              "hwwatch %s: %d hooks eBPF ativos, %d indisponíveis (kernel %s)",
-	"hwwatch: %d hooks attached late":                                           "hwwatch: %d hooks anexados tardiamente",
-	"hwwatch: shutting down":                                                    "hwwatch: encerrando",
-	"no hook could be attached":                                                 "nenhum hook pôde ser anexado",
+	"hwwatch %s: %d eBPF hooks active, %d unavailable (kernel %s)": "hwwatch %s: %d hooks eBPF ativos, %d indisponíveis (kernel %s)",
+	"hwwatch: %d hooks attached late":                              "hwwatch: %d hooks anexados tardiamente",
+	"hwwatch: shutting down":                                       "hwwatch: encerrando",
+	"hwwatch: web UI disabled: %v":                                 "hwwatch: interface web desativada: %v",
+	"hwwatch: web UI at %s":                                        "hwwatch: interface web em %s",
+	"hwwatch: warning: the web UI has no authentication and is reachable from the network": "hwwatch: atenção: a interface web não tem autenticação e está acessível pela rede",
+	"no hook could be attached": "nenhum hook pôde ser anexado",
 	"root required (CAP_BPF, CAP_PERFMON and CAP_SYS_ADMIN). Run: sudo hwwatch": "precisa de root (CAP_BPF, CAP_PERFMON e CAP_SYS_ADMIN). Use: sudo hwwatch",
 	"unsupported architecture %s: x86-64 only":                                  "arquitetura %s não suportada: só x86-64",
 	"kernel %s":                             "kernel %s",

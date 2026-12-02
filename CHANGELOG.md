@@ -11,4 +11,5 @@ First public release.
 - Per-hook isolation, kprobe fallback, retry of module and transient failures.
 - `-check` (offline target and CO-RE validation) and `-probe` (load test).
 - Terminal, journal, JSON and desktop notification output; deduplication and rate limiting.
+- Web UI (`-web`): live alert view in the browser, built with Gin, Tailwind CSS and Inter, embedded in the binary.
 - English and Brazilian Portuguese messages in the terminal and desktop notifications; logs, JSON and the journal are always English.

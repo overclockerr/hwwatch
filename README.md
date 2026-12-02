@@ -121,6 +121,8 @@ sudo hwwatch -probe     # load and attach every hook, print the result, exit
 | `-notify` | `notice` | minimum severity for desktop notifications, or `off` |
 | `-json` | | one JSON object per line on stdout |
 | `-log FILE` | | also append JSON lines to FILE |
+| `-web ADDR` | off | serve the web UI on ADDR, e.g. `127.0.0.1:9090` |
+| `-web-history N` | `1000` | recent alerts kept for the web UI |
 | `-lang` | `auto` | terminal and desktop notification language: `en`, `pt`, or `auto` (from `LANG`) |
 | `-virtual` | | include virtual devices |
 | `-interval` | `5s` | sampling interval for sensors, IRQs and OS state |
@@ -136,9 +138,22 @@ sudo hwwatch -probe     # load and attach every hook, print the result, exit
 sudo make install
 sudo systemctl daemon-reload && sudo systemctl enable --now hwwatch
 journalctl -u hwwatch -f      # journal priority follows the alert severity
+xdg-open http://localhost:9090/   # web UI, started by the service
 ```
 
 When running as root, notifications are delivered to every graphical session found in `/run/user/*/bus`, with `notify-send` running under that user's credentials.
+
+### Web UI
+
+```sh
+sudo hwwatch -web 127.0.0.1:9090 -log /var/log/hwwatch.jsonl
+```
+
+Open <http://localhost:9090/> for a live view of the alerts: counters per severity (click to filter), search, category filter, a pause button and a light/dark/system theme switch (remembered by the browser). New alerts arrive instantly over Server-Sent Events, and the page catches up on its own after a reconnect or a daemon restart. With `-log`, the history is preloaded from the tail of that file. The page is always in English, like the log, JSON and the journal.
+
+Everything (Gin server, page, Tailwind stylesheet and the Inter font) is compiled into the binary: no CDN, works offline. There is no authentication, so keep it on `127.0.0.1` (requests addressed to other host names are refused, which blocks DNS rebinding) and reach it remotely through an SSH tunnel: `ssh -L 9090:localhost:9090 host`. The systemd service starts it on `127.0.0.1:9090`; to change the address or turn it off, edit `-web` in `ExecStart` with `sudo systemctl edit --full hwwatch`.
+
+After changing classes in `web/templates` or `web/static/app.js`, rebuild the stylesheet with `make css` (needs Node/npm; the generated `web/static/app.css` is committed).
 
 ### JSON output
 
@@ -198,5 +213,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports are most useful with the out
 
 - Userspace (Go code): [MIT](LICENSE).
 - eBPF program (`bpf/`): [GPL-2.0-only](LICENSES/GPL-2.0-only.txt). It is loaded into the kernel and uses GPL-only helpers.
+- Inter font (`web/static/fonts/`): [SIL Open Font License 1.1](LICENSES/OFL-1.1.txt).
 
 Every source file carries an `SPDX-License-Identifier` header.

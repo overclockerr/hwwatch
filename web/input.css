@@ -1,0 +1,36 @@
+/* SPDX-License-Identifier: MIT */
+/* Tailwind entry point. Build web/static/app.css with `make css`. */
+@import "tailwindcss";
+
+@source "./templates";
+@source "./static/app.js";
+@source "./static/theme.js";
+
+/* dark: follows the .dark class on <html>, set by static/theme.js from the
+   saved choice or the OS preference. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/InterVariable.woff2") format("woff2");
+}
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark; /* native controls and scrollbars */
+  }
+  html {
+    /* Inter: contextual alternates, tabular-friendly digits, open 4/6/9 */
+    font-feature-settings: "cv11", "ss01", "calt";
+  }
+}

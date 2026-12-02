@@ -44,6 +44,8 @@ func main() {
 		noOS      = flag.Bool("no-os", false, "disable failed-service, disk-space and PSI monitoring")
 		diskWarn  = flag.Float64("disk-warn", 90, "disk usage % for a warning")
 		diskCrit  = flag.Float64("disk-crit", 97, "disk usage % for a critical alert")
+		webAddr   = flag.String("web", "", "serve a web UI with live alerts on this address, e.g. 127.0.0.1:9090 (off by default)")
+		webHist   = flag.Int("web-history", 1000, "number of recent alerts kept for the web UI")
 		langFlag  = flag.String("lang", "auto", "language of the terminal and desktop notifications: en, pt, or auto (from LANG); logs, JSON and the journal are always English")
 		check     = flag.Bool("check", false, "check (no root needed) that all targets exist in this kernel, then exit")
 		probe     = flag.Bool("probe", false, "load and attach every hook, print the result and exit (needs root)")
@@ -109,6 +111,28 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
+	if *webAddr != "" {
+		hub := NewWebHub(*webHist)
+		if cfg.LogPath != "" {
+			if err := hub.Preload(cfg.LogPath, cfg.MinSev); err != nil {
+				fmt.Fprintln(os.Stderr, "hwwatch: web: reading history:", err)
+			}
+		}
+		// A web UI that cannot start (port in use...) must not stop the
+		// monitoring itself: report it and carry on without it.
+		if web, err := NewWebServer(*webAddr, hub, webInfo(ok, failed, *webHist, cfg.MinSev)); err != nil {
+			fmt.Fprintln(os.Stderr, C("hwwatch: web UI disabled: %v", err))
+		} else {
+			defer web.Shutdown()
+			go web.Serve()
+			sink.web = hub
+			fmt.Fprintln(os.Stderr, C("hwwatch: web UI at %s", web.URL()))
+			if web.Public() {
+				fmt.Fprintln(os.Stderr, C("hwwatch: warning: the web UI has no authentication and is reachable from the network"))
+			}
+		}
+	}
+
 	rd, err := ringbuf.NewReader(mgr.shared["events"])
 	if err != nil {
 		fatal(err)

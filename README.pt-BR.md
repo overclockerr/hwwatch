@@ -84,6 +84,8 @@ sudo hwwatch -probe     # carrega e anexa todos os hooks, mostra o resultado e s
 | `-notify` | `notice` | severidade mínima para notificação no desktop, ou `off` |
 | `-json` | | um objeto JSON por linha na saída |
 | `-log ARQUIVO` | | também grava as linhas JSON em ARQUIVO |
+| `-web ENDEREÇO` | desligado | serve a interface web em ENDEREÇO, ex.: `127.0.0.1:9090` |
+| `-web-history N` | `1000` | alertas recentes mantidos para a interface web |
 | `-lang` | `auto` | idioma do terminal e das notificações: `en`, `pt` ou `auto` (pelo `LANG`) |
 | `-virtual` | | inclui dispositivos virtuais |
 | `-interval` | `5s` | intervalo de leitura de sensores, IRQs e estado do SO |
@@ -99,9 +101,22 @@ sudo hwwatch -probe     # carrega e anexa todos os hooks, mostra o resultado e s
 sudo make install
 sudo systemctl daemon-reload && sudo systemctl enable --now hwwatch
 journalctl -u hwwatch -f      # a prioridade no journal segue a severidade
+xdg-open http://localhost:9090/   # interface web, iniciada pelo serviço
 ```
 
 Rodando como root, as notificações são entregues a cada sessão gráfica encontrada em `/run/user/*/bus`, com o `notify-send` executado com as credenciais daquele usuário. As notificações seguem o idioma de `/etc/locale.conf`; o que vai para o journal fica em inglês.
+
+### Interface web
+
+```sh
+sudo hwwatch -web 127.0.0.1:9090 -log /var/log/hwwatch.jsonl
+```
+
+Abra <http://localhost:9090/> para acompanhar os alertas ao vivo: contadores por severidade (clique para filtrar), busca, filtro por categoria, botão de pausa e seletor de tema claro/escuro/sistema (lembrado pelo navegador). Novos alertas chegam na hora via Server-Sent Events, e a página se atualiza sozinha após uma reconexão ou um reinício do daemon. Com `-log`, o histórico é pré-carregado do final desse arquivo. A página fica sempre em inglês, como o log, o JSON e o journal.
+
+Tudo (servidor Gin, página, CSS do Tailwind e a fonte Inter) é compilado dentro do binário: sem CDN, funciona offline. Não há autenticação, então mantenha em `127.0.0.1` (requisições para outros nomes de host são recusadas, o que bloqueia DNS rebinding) e acesse remotamente por túnel SSH: `ssh -L 9090:localhost:9090 host`. O serviço do systemd já a inicia em `127.0.0.1:9090`; para mudar o endereço ou desligá-la, edite o `-web` no `ExecStart` com `sudo systemctl edit --full hwwatch`.
+
+Depois de mudar classes em `web/templates` ou `web/static/app.js`, gere o CSS de novo com `make css` (precisa de Node/npm; o `web/static/app.css` gerado fica no repositório).
 
 ### Saída JSON
 
@@ -157,5 +172,6 @@ Veja [CONTRIBUTING.md](CONTRIBUTING.md). Relatos de bug ajudam mais com a saída
 
 - Userspace (código Go): [MIT](LICENSE).
 - Programa eBPF (`bpf/`): [GPL-2.0-only](LICENSES/GPL-2.0-only.txt). Ele é carregado no kernel e usa helpers exclusivos de GPL.
+- Fonte Inter (`web/static/fonts/`): [SIL Open Font License 1.1](LICENSES/OFL-1.1.txt).
 
 Cada arquivo de código tem um cabeçalho `SPDX-License-Identifier`.

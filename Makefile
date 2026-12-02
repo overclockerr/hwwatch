@@ -17,8 +17,13 @@ all: hwwatch
 bpf/hwwatch.bpf.o: bpf/hwwatch.bpf.c
 	$(CLANG) $(BPF_CFLAGS) -c $< -o $@
 
-hwwatch: bpf/hwwatch.bpf.o $(wildcard *.go) go.mod
+hwwatch: bpf/hwwatch.bpf.o $(wildcard *.go) go.mod $(wildcard web/templates/* web/static/*)
 	go build -trimpath -ldflags "$(GO_LDFLAGS)" -o $@ .
+
+# Rebuilds the web UI stylesheet (committed, like the BPF object). Run after
+# changing classes in web/templates or web/static/app.js. Needs Node/npm.
+css:
+	cd web && npm ci --no-fund --no-audit && npm run -s build
 
 test: bpf/hwwatch.bpf.o
 	go vet ./...
@@ -48,6 +53,7 @@ install: hwwatch
 	install -Dm755 hwwatch $(DESTDIR)$(PREFIX)/bin/hwwatch
 	install -Dm644 packaging/hwwatch.service $(DESTDIR)/etc/systemd/system/hwwatch.service
 	@echo "Enable with: sudo systemctl daemon-reload && sudo systemctl enable --now hwwatch"
+	@echo "Web UI: http://localhost:9090/"
 
 uninstall:
 	-systemctl disable --now hwwatch
@@ -56,4 +62,4 @@ uninstall:
 clean:
 	rm -rf hwwatch dist
 
-.PHONY: all test check probe selftest dist install uninstall clean
+.PHONY: all css test check probe selftest dist install uninstall clean

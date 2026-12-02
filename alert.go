@@ -103,6 +103,8 @@ type Sink struct {
 
 	notifyCh      chan *Alert
 	notifyDropped int
+
+	web *WebHub // nil unless -web is set
 }
 
 type dedup struct {
@@ -195,6 +197,9 @@ var sevJournal = [...]int{6, 5, 4, 2}
 func (s *Sink) emitLocked(a *Alert) {
 	if a.Sev < s.cfg.MinSev {
 		return
+	}
+	if s.web != nil {
+		s.web.Publish(a)
 	}
 	if s.log != nil {
 		b, _ := json.Marshal(a)

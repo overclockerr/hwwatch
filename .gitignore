@@ -1,3 +1,4 @@
 # build output (bpf/hwwatch.bpf.o is committed on purpose: go install needs it)
 /hwwatch
 /dist/
+/web/node_modules/

@@ -4,7 +4,9 @@ Documentation=https://github.com/overclockerr/hwwatch
 After=systemd-modules-load.service
 
 [Service]
-ExecStart=/usr/local/bin/hwwatch -notify notice -log /var/log/hwwatch.jsonl
+# Web UI on loopback only (no authentication): http://localhost:9090/
+# For remote access use an SSH tunnel: ssh -L 9090:localhost:9090 host
+ExecStart=/usr/local/bin/hwwatch -notify notice -log /var/log/hwwatch.jsonl -web 127.0.0.1:9090
 Restart=on-failure
 RestartSec=5
 

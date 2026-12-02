@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "description": "Builds static/app.css for the hwwatch web UI (make css). Not needed to build hwwatch: the CSS is committed.",
+  "scripts": {
+    "build": "tailwindcss -i input.css -o static/app.css --minify"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "4.3.5",
+    "tailwindcss": "4.3.5"
+  }
+}
