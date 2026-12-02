@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install clang and libbpf headers
+        run: sudo apt-get update && sudo apt-get install -y clang libbpf-dev
+
+      - name: Rebuild the eBPF object from source
+        run: touch bpf/hwwatch.bpf.c && make bpf/hwwatch.bpf.o
+
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+
+      - name: Unit tests
+        run: make test
+
+      - name: Build
+        run: make hwwatch
+
+      # Informational: the runner kernel is not the one hwwatch is tuned for,
+      # so some hooks are expected to be missing.
+      - name: Check hook targets against the runner kernel
+        run: ./hwwatch -check || true
+
+      # Loads every program through the kernel verifier and attaches it.
+      # Fails only if no hook at all can be attached.
+      - name: Load and attach on the runner kernel
+        run: sudo ./hwwatch -probe

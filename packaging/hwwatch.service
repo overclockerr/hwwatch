@@ -1,0 +1,21 @@
+[Unit]
+Description=hwwatch - hardware, kernel and OS event monitor (eBPF)
+Documentation=https://github.com/overclockerr/hwwatch
+After=systemd-modules-load.service
+
+[Service]
+ExecStart=/usr/local/bin/hwwatch -notify notice -log /var/log/hwwatch.jsonl
+Restart=on-failure
+RestartSec=5
+
+# BPF + reading kernel-module BTF (SYS_ADMIN); SETUID/SETGID to run
+# notify-send as the user of each graphical session.
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_ADMIN CAP_SYS_RESOURCE CAP_SETUID CAP_SETGID
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/log
+ProtectHome=read-only
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
