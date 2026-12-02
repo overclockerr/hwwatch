@@ -31,7 +31,10 @@ const (
 
 var sevNames = [...]string{N("INFO"), N("NOTICE"), N("WARNING"), N("CRITICAL")}
 
-func (s Severity) String() string { return T(sevNames[s]) }
+func (s Severity) String() string { return sevNames[s] }
+
+// Local returns the severity name in language l.
+func (s Severity) Local(l string) string { return Tl(l, sevNames[s]) }
 
 // MarshalJSON keeps stable, untranslated values for machine consumers.
 func (s Severity) MarshalJSON() ([]byte, error) {
@@ -62,6 +65,20 @@ type Alert struct {
 	Repeats int       `json:"repeats,omitempty"`
 	Virtual bool      `json:"-"`
 	Key     string    `json:"-"` // dedup key; empty = Cat+Dev+Title
+
+	// Title and Detail are always English (log file, JSON, journal).
+	// LocTitle/LocDetail hold the -lang translation, set by localize()
+	// when -lang is not English.
+	LocTitle  string `json:"-"`
+	LocDetail string `json:"-"`
+}
+
+// text returns title and detail in English or, if local, in -lang.
+func (a *Alert) text(local bool) (string, string) {
+	if local && a.LocTitle != "" {
+		return a.LocTitle, a.LocDetail
+	}
+	return a.Title, a.Detail
 }
 
 type Config struct {
@@ -101,7 +118,7 @@ func NewSink(cfg Config) (*Sink, error) {
 	if fi, err := os.Stdout.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
 		s.color = os.Getenv("NO_COLOR") == ""
 	}
-	s.jrnl = os.Getenv("JOURNAL_STREAM") != "" && !cfg.JSON
+	s.jrnl = toJournal() && !cfg.JSON
 	if cfg.LogPath != "" {
 		f, err := os.OpenFile(cfg.LogPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
 		if err != nil {
@@ -116,7 +133,10 @@ func NewSink(cfg Config) (*Sink, error) {
 	return s, nil
 }
 
-func (s *Sink) Emit(a *Alert) {
+// Emit builds an alert with localize() and publishes it. build runs once per
+// language, so it must only compute the alert, not change monitor state.
+func (s *Sink) Emit(build func() *Alert) {
+	a := localize(build)
 	if a == nil || (a.Virtual && !s.cfg.Virtual) {
 		return
 	}
@@ -149,7 +169,12 @@ func (s *Sink) Flush(now time.Time) {
 		if d.suppressed > 0 {
 			r := *d.sample
 			r.Repeats = d.suppressed
-			r.Title += T(" (repeated %d× in %s)", d.suppressed, now.Sub(d.last).Round(time.Second))
+			n, dur := d.suppressed, now.Sub(d.last).Round(time.Second)
+			suffix := localize(func() *Alert { return &Alert{Title: T(" (repeated %d× in %s)", n, dur)} })
+			r.Title += suffix.Title
+			if r.LocTitle != "" {
+				r.LocTitle += suffix.LocTitle
+			}
 			s.emitLocked(&r)
 		}
 		delete(s.seen, k)
@@ -157,8 +182,10 @@ func (s *Sink) Flush(now time.Time) {
 	if s.notifyDropped > 0 {
 		n := s.notifyDropped
 		s.notifyDropped = 0
-		s.emitLocked(&Alert{Time: now, Sev: SevWarn, Cat: "hwwatch",
-			Title: T("%d desktop notifications dropped (rate limit)", n)})
+		s.emitLocked(localize(func() *Alert {
+			return &Alert{Time: now, Sev: SevWarn, Cat: "hwwatch",
+				Title: T("%d desktop notifications dropped (rate limit)", n)}
+		}))
 	}
 }
 
@@ -178,20 +205,27 @@ func (s *Sink) emitLocked(a *Alert) {
 		b, _ := json.Marshal(a)
 		fmt.Fprintln(s.out, string(b))
 	default:
-		line := fmt.Sprintf("[%s] %s %s", a.Cat, a.Dev, a.Title)
+		// The journal gets English; an interactive terminal gets -lang.
+		l := userLang
+		if s.jrnl {
+			l = "en"
+		}
+		title, detail := a.text(l != "en")
+		line := fmt.Sprintf("[%s] %s %s", a.Cat, a.Dev, title)
 		if a.Dev == "" {
-			line = fmt.Sprintf("[%s] %s", a.Cat, a.Title)
+			line = fmt.Sprintf("[%s] %s", a.Cat, title)
 		}
-		if a.Detail != "" {
-			line += " | " + a.Detail
+		if detail != "" {
+			line += " | " + detail
 		}
+		sev := a.Sev.Local(l)
 		switch {
 		case s.jrnl:
-			fmt.Fprintf(s.out, "<%d>%s %s\n", sevJournal[a.Sev], a.Sev, line)
+			fmt.Fprintf(s.out, "<%d>%s %s\n", sevJournal[a.Sev], sev, line)
 		case s.color:
-			fmt.Fprintf(s.out, "%s %s%-8s\x1b[0m %s\n", a.Time.Format("15:04:05.000"), sevColor[a.Sev], a.Sev, line)
+			fmt.Fprintf(s.out, "%s %s%-8s\x1b[0m %s\n", a.Time.Format("15:04:05.000"), sevColor[a.Sev], sev, line)
 		default:
-			fmt.Fprintf(s.out, "%s %-8s %s\n", a.Time.Format(time.RFC3339), a.Sev, line)
+			fmt.Fprintf(s.out, "%s %-8s %s\n", a.Time.Format(time.RFC3339), sev, line)
 		}
 	}
 	if s.notifyCh != nil && a.Sev >= s.cfg.NotifySev {
@@ -268,8 +302,9 @@ func sendDesktop(a *Alert) {
 	urgency := map[Severity]string{SevInfo: "low", SevNotice: "low", SevWarn: "normal", SevCrit: "critical"}[a.Sev]
 	icon := map[Severity]string{SevInfo: "dialog-information", SevNotice: "dialog-information",
 		SevWarn: "dialog-warning", SevCrit: "dialog-error"}[a.Sev]
-	title := fmt.Sprintf("%s: %s", a.Sev, a.Title)
-	body := strings.TrimSpace(a.Dev + "\n" + a.Detail)
+	t, d := a.text(true)
+	title := fmt.Sprintf("%s: %s", a.Sev.Local(userLang), t)
+	body := strings.TrimSpace(a.Dev + "\n" + d)
 
 	for _, sess := range desktopSessions() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

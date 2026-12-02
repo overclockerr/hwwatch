@@ -242,10 +242,10 @@ func Check() int {
 	}
 	kernel, err := btf.LoadKernelSpec()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, T("kernel BTF unavailable:"), err)
+		fmt.Fprintln(os.Stderr, C("kernel BTF unavailable:"), err)
 		return 1
 	}
-	fmt.Println(T("kernel %s", kernelRelease()))
+	fmt.Println(C("kernel %s", kernelRelease()))
 	modSpecs := map[string]*btf.Spec{}
 	missing := 0
 	for _, h := range hooks {
@@ -267,17 +267,17 @@ func Check() int {
 		mark := "✓"
 		if err != nil {
 			mark, missing = "✗", missing+1
-			where = T("MISSING")
+			where = C("MISSING")
 		}
 		fmt.Printf("  %s %-10s %-34s %s\n", mark, h.kind(), h.target, where)
 	}
-	fmt.Println(T("\n%d hooks, %d missing in this kernel", len(hooks), missing))
+	fmt.Println(C("\n%d hooks, %d missing in this kernel", len(hooks), missing))
 	bad := checkCORE()
 	// "integrity" (the default with Secure Boot on Fedora/Ubuntu) allows
 	// tracing; only "confidentiality" blocks BPF reads of kernel memory.
 	if lock, err := os.ReadFile("/sys/kernel/security/lockdown"); err == nil &&
 		strings.Contains(string(lock), "[confidentiality]") {
-		fmt.Println(T("WARNING: kernel lockdown=confidentiality: BPF tracing is blocked"))
+		fmt.Println(C("WARNING: kernel lockdown=confidentiality: BPF tracing is blocked"))
 		return 1
 	}
 	if missing+bad > 0 {
@@ -346,9 +346,9 @@ func checkCORE() int {
 		}
 	}
 	if bad == 0 {
-		fmt.Println(T("CO-RE relocations: all resolved"))
+		fmt.Println(C("CO-RE relocations: all resolved"))
 	} else {
-		fmt.Println(T("CO-RE relocations: %d unresolved", bad))
+		fmt.Println(C("CO-RE relocations: %d unresolved", bad))
 	}
 	return bad
 }

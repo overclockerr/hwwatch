@@ -11,4 +11,4 @@ First public release.
 - Per-hook isolation, kprobe fallback, retry of module and transient failures.
 - `-check` (offline target and CO-RE validation) and `-probe` (load test).
 - Terminal, journal, JSON and desktop notification output; deduplication and rate limiting.
-- English and Brazilian Portuguese messages.
+- English and Brazilian Portuguese messages in the terminal and desktop notifications; logs, JSON and the journal are always English.

@@ -105,7 +105,7 @@ func nextLevel(cur int, t, warn, crit, hyst float64) int {
 	return 0
 }
 
-func (s *Sensors) Poll(emit func(*Alert)) {
+func (s *Sensors) Poll(emit func(func() *Alert)) {
 	now := time.Now()
 	hwmons, _ := filepath.Glob("/sys/class/hwmon/hwmon*")
 	for _, h := range hwmons {
@@ -142,17 +142,19 @@ func (s *Sensors) Poll(emit func(*Alert)) {
 			if lvl == prev {
 				continue
 			}
-			a := &Alert{Time: now, Cat: "temperature", Dev: chip + " " + label}
-			switch lvl {
-			case 2:
-				a.Sev, a.Title = SevCrit, T("CRITICAL temperature: %.1f°C", t)
-			case 1:
-				a.Sev, a.Title = SevWarn, T("High temperature: %.1f°C", t)
-			default:
-				a.Sev, a.Title = SevNotice, T("Temperature back to normal: %.1f°C", t)
-			}
-			a.Detail = T("warning threshold %.1f°C, critical %.1f°C", lim.warn, lim.crit)
-			emit(a)
+			emit(func() *Alert {
+				a := &Alert{Time: now, Cat: "temperature", Dev: chip + " " + label}
+				switch lvl {
+				case 2:
+					a.Sev, a.Title = SevCrit, T("CRITICAL temperature: %.1f°C", t)
+				case 1:
+					a.Sev, a.Title = SevWarn, T("High temperature: %.1f°C", t)
+				default:
+					a.Sev, a.Title = SevNotice, T("Temperature back to normal: %.1f°C", t)
+				}
+				a.Detail = T("warning threshold %.1f°C, critical %.1f°C", lim.warn, lim.crit)
+				return a
+			})
 		}
 
 		// Alarms latched by the chip itself (tempN_alarm, inN_alarm, fanN_alarm...).
@@ -161,8 +163,10 @@ func (s *Sensors) Poll(emit func(*Alert)) {
 			v, ok := readMilli(f)
 			on := ok && v != 0
 			if on && !s.alarm[f] {
-				emit(&Alert{Time: now, Sev: SevCrit, Cat: "sensor", Dev: chip + " " + filepath.Base(f),
-					Title: T("Hardware alarm raised by the monitoring chip")})
+				emit(func() *Alert {
+					return &Alert{Time: now, Sev: SevCrit, Cat: "sensor", Dev: chip + " " + filepath.Base(f),
+						Title: T("Hardware alarm raised by the monitoring chip")}
+				})
 			}
 			s.alarm[f] = on
 		}
@@ -174,8 +178,11 @@ func (s *Sensors) Poll(emit func(*Alert)) {
 			rpm, ok := readMilli(f)
 			stopped := ok && rpm == 0 && hottest >= hotLimit-15
 			if stopped && !s.fan0[f] {
-				emit(&Alert{Time: now, Sev: SevCrit, Cat: "fan", Dev: chip + " " + filepath.Base(f),
-					Title: T("Fan STOPPED with the chip at %.1f°C", hottest)})
+				temp := hottest
+				emit(func() *Alert {
+					return &Alert{Time: now, Sev: SevCrit, Cat: "fan", Dev: chip + " " + filepath.Base(f),
+						Title: T("Fan STOPPED with the chip at %.1f°C", temp)}
+				})
 			}
 			s.fan0[f] = stopped
 		}

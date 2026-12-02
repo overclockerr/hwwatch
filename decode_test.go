@@ -167,7 +167,9 @@ func TestDedup(t *testing.T) {
 	s := &Sink{cfg: Config{MinSev: SevInfo, JSON: true}, out: &out, seen: map[string]*dedup{}}
 	t0 := time.Now()
 	for i := 0; i < 5; i++ {
-		s.Emit(&Alert{Time: t0.Add(time.Duration(i) * time.Second), Sev: SevCrit, Cat: "disk", Dev: "sda", Title: "error"})
+		s.Emit(func() *Alert {
+			return &Alert{Time: t0.Add(time.Duration(i) * time.Second), Sev: SevCrit, Cat: "disk", Dev: "sda", Title: "error"}
+		})
 	}
 	if n := strings.Count(out.String(), "\n"); n != 1 {
 		t.Fatalf("want 1 alert before flush, got %d", n)
@@ -179,7 +181,7 @@ func TestDedup(t *testing.T) {
 	// State events are not deduplicated (fast plug/unplug).
 	out.Reset()
 	for i := 0; i < 3; i++ {
-		s.Emit(&Alert{Time: t0, Sev: SevNotice, Cat: "hotplug", Title: "USB connected"})
+		s.Emit(func() *Alert { return &Alert{Time: t0, Sev: SevNotice, Cat: "hotplug", Title: "USB connected"} })
 	}
 	if n := strings.Count(out.String(), "\n"); n != 3 {
 		t.Fatalf("notice wrongly deduplicated: %d", n)
@@ -189,7 +191,7 @@ func TestDedup(t *testing.T) {
 func TestVirtualFiltered(t *testing.T) {
 	var out bytes.Buffer
 	s := &Sink{cfg: Config{MinSev: SevInfo, JSON: true}, out: &out, seen: map[string]*dedup{}}
-	s.Emit(dec(raw(evCarrier, [8]uint64{0, 1}, "veth1234", "", "", "")))
+	s.Emit(func() *Alert { return dec(raw(evCarrier, [8]uint64{0, 1}, "veth1234", "", "", "")) })
 	if out.Len() != 0 {
 		t.Fatalf("virtual interface not filtered: %s", out.String())
 	}
@@ -200,13 +202,34 @@ func TestJSONIsStableAcrossLanguages(t *testing.T) {
 	setLang("pt")
 	var out bytes.Buffer
 	s := &Sink{cfg: Config{MinSev: SevInfo, JSON: true}, out: &out, seen: map[string]*dedup{}}
-	s.Emit(dec(raw(evBlockError, [8]uint64{7, 4660, 512, 0}, "sdb", "", "", "")))
+	s.Emit(func() *Alert { return dec(raw(evBlockError, [8]uint64{7, 4660, 512, 0}, "sdb", "", "", "")) })
 	got := out.String()
 	if !strings.Contains(got, `"category":"disk"`) || !strings.Contains(got, `"severity":"critical"`) {
 		t.Errorf("category/severity must stay English: %s", got)
 	}
-	if !strings.Contains(got, "MÍDIA") {
-		t.Errorf("title should be translated: %s", got)
+	if !strings.Contains(got, "MEDIUM error") || strings.Contains(got, "MÍDIA") {
+		t.Errorf("JSON title must stay English: %s", got)
+	}
+}
+
+// The journal gets English; an interactive terminal follows -lang.
+func TestTextOutputLanguage(t *testing.T) {
+	defer setLang("en")
+	setLang("pt")
+	ev := raw(evBlockError, [8]uint64{7, 4660, 512, 0}, "sdb", "", "", "")
+	for _, c := range []struct {
+		jrnl      bool
+		want, not string
+	}{
+		{true, "<2>CRITICAL [disk] sdb Disk I/O error: MEDIUM error", "MÍDIA"},
+		{false, "[disk] sdb Erro de E/S em disco: erro de MÍDIA", "MEDIUM"},
+	} {
+		var out bytes.Buffer
+		s := &Sink{cfg: Config{MinSev: SevInfo}, out: &out, jrnl: c.jrnl, seen: map[string]*dedup{}}
+		s.Emit(func() *Alert { return dec(ev) })
+		if got := out.String(); !strings.Contains(got, c.want) || strings.Contains(got, c.not) {
+			t.Errorf("journal=%v: %q", c.jrnl, got)
+		}
 	}
 }
 
@@ -265,13 +288,13 @@ func TestTaintOnlyNew(t *testing.T) {
 func TestOSMonitorOnHost(t *testing.T) {
 	m := NewOSMonitor(90, 97)
 	var got []*Alert
-	m.Poll(func(a *Alert) { got = append(got, a) })
+	m.Poll(func(b func() *Alert) { got = append(got, b()) })
 	for _, a := range got {
 		t.Logf("%s [%s] %s: %s | %s", a.Sev, a.Cat, a.Dev, a.Title, a.Detail)
 	}
 	m.DiskWarn, m.DiskCrit = 0.001, 0.002 // force an alert on every disk
 	got = nil
-	m.Poll(func(a *Alert) { got = append(got, a) })
+	m.Poll(func(b func() *Alert) { got = append(got, b()) })
 	n := 0
 	for _, a := range got {
 		if a.Cat == "disk-space" {

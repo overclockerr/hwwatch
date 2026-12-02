@@ -18,7 +18,7 @@ O hwwatch se conecta a cerca de 60 tracepoints e funções do kernel e transform
 ```
 <sub>Exemplo de saída.</sub>
 
-As mensagens saem em português automaticamente quando `LANG` começa com `pt` (por exemplo `pt_BR.UTF-8`), ou com `-lang pt`.
+No terminal e nas notificações do desktop, as mensagens saem em português automaticamente quando `LANG` começa com `pt` (por exemplo `pt_BR.UTF-8`), ou com `-lang pt`. Logs, saída JSON e o journal do systemd ficam sempre em inglês.
 
 ## O que é monitorado
 
@@ -84,7 +84,7 @@ sudo hwwatch -probe     # carrega e anexa todos os hooks, mostra o resultado e s
 | `-notify` | `notice` | severidade mínima para notificação no desktop, ou `off` |
 | `-json` | | um objeto JSON por linha na saída |
 | `-log ARQUIVO` | | também grava as linhas JSON em ARQUIVO |
-| `-lang` | `auto` | `en`, `pt` ou `auto` (pelo `LANG`) |
+| `-lang` | `auto` | idioma do terminal e das notificações: `en`, `pt` ou `auto` (pelo `LANG`) |
 | `-virtual` | | inclui dispositivos virtuais |
 | `-interval` | `5s` | intervalo de leitura de sensores, IRQs e estado do SO |
 | `-irq-storm` | `100000` | interrupções/s numa única IRQ que configuram tempestade |
@@ -101,11 +101,11 @@ sudo systemctl daemon-reload && sudo systemctl enable --now hwwatch
 journalctl -u hwwatch -f      # a prioridade no journal segue a severidade
 ```
 
-Rodando como root, as notificações são entregues a cada sessão gráfica encontrada em `/run/user/*/bus`, com o `notify-send` executado com as credenciais daquele usuário. O serviço herda o idioma de `/etc/locale.conf`.
+Rodando como root, as notificações são entregues a cada sessão gráfica encontrada em `/run/user/*/bus`, com o `notify-send` executado com as credenciais daquele usuário. As notificações seguem o idioma de `/etc/locale.conf`; o que vai para o journal fica em inglês.
 
 ### Saída JSON
 
-`severity` e `category` são identificadores estáveis, sempre em inglês, para facilitar integração com outras ferramentas. `title` e `detail` seguem o `-lang`.
+A saída JSON, o arquivo do `-log` e tudo que vai para o journal do systemd ficam sempre em inglês, independentemente do `-lang`, para que os logs possam ser buscados e processados do mesmo jeito em qualquer máquina. O `-lang` afeta apenas o terminal interativo e as notificações do desktop.
 
 ## Como funciona
 

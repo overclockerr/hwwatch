@@ -48,7 +48,7 @@ func (m *OSMonitor) NewTaint(bit uint64) bool {
 	return true
 }
 
-func (m *OSMonitor) Poll(emit func(*Alert)) {
+func (m *OSMonitor) Poll(emit func(func() *Alert)) {
 	now := time.Now()
 	m.pollServices(now, emit)
 	m.pollDisks(now, emit)
@@ -58,7 +58,7 @@ func (m *OSMonitor) Poll(emit func(*Alert)) {
 
 // --------------------------------------------------------------- services
 
-func (m *OSMonitor) pollServices(now time.Time, emit func(*Alert)) {
+func (m *OSMonitor) pollServices(now time.Time, emit func(func() *Alert)) {
 	cur := map[string]bool{}
 	for _, u := range failedUnits(nil) {
 		cur["system "+u] = true
@@ -83,22 +83,27 @@ func (m *OSMonitor) pollServices(now time.Time, emit func(*Alert)) {
 	for k := range cur {
 		if !m.failed[k] {
 			scope, unit, _ := strings.Cut(k, " ")
-			a := &Alert{Time: now, Sev: SevWarn, Cat: "service", Dev: unit, Title: T("systemd service failed")}
-			if m.first {
-				a.Title = T("systemd service in failed state")
-			}
-			if scope == "system" {
-				a.Detail = T("see: journalctl -u %s", unit)
-			} else {
-				a.Detail = T("user %s; see: journalctl --user -u %s", scope, unit)
-			}
-			emit(a)
+			first := m.first
+			emit(func() *Alert {
+				a := &Alert{Time: now, Sev: SevWarn, Cat: "service", Dev: unit, Title: T("systemd service failed")}
+				if first {
+					a.Title = T("systemd service in failed state")
+				}
+				if scope == "system" {
+					a.Detail = T("see: journalctl -u %s", unit)
+				} else {
+					a.Detail = T("user %s; see: journalctl --user -u %s", scope, unit)
+				}
+				return a
+			})
 		}
 	}
 	for k := range m.failed {
 		if !cur[k] {
 			_, unit, _ := strings.Cut(k, " ")
-			emit(&Alert{Time: now, Sev: SevNotice, Cat: "service", Dev: unit, Title: T("Service recovered from failed state")})
+			emit(func() *Alert {
+				return &Alert{Time: now, Sev: SevNotice, Cat: "service", Dev: unit, Title: T("Service recovered from failed state")}
+			})
 		}
 	}
 	m.failed = cur
@@ -126,7 +131,7 @@ func failedUnits(extra []string) []string {
 var realFS = map[string]bool{"ext4": true, "ext3": true, "ext2": true, "btrfs": true, "xfs": true,
 	"vfat": true, "exfat": true, "ntfs3": true, "f2fs": true, "zfs": true, "bcachefs": true}
 
-func (m *OSMonitor) pollDisks(now time.Time, emit func(*Alert)) {
+func (m *OSMonitor) pollDisks(now time.Time, emit func(func() *Alert)) {
 	b, err := os.ReadFile("/proc/self/mounts")
 	if err != nil {
 		return
@@ -153,17 +158,19 @@ func (m *OSMonitor) pollDisks(now time.Time, emit func(*Alert)) {
 			continue
 		}
 		free := float64(st.Bavail) * float64(st.Bsize) / (1 << 30)
-		a := &Alert{Time: now, Cat: "disk-space", Dev: mp + " (" + f[0] + ")",
-			Detail: T("%.1f GiB free", free)}
-		switch lvl {
-		case 2:
-			a.Sev, a.Title = SevCrit, T("Disk almost FULL: %.0f%% used", pct)
-		case 1:
-			a.Sev, a.Title = SevWarn, T("Low disk space: %.0f%% used", pct)
-		default:
-			a.Sev, a.Title = SevNotice, T("Disk space back to normal: %.0f%% used", pct)
-		}
-		emit(a)
+		dev := mp + " (" + f[0] + ")"
+		emit(func() *Alert {
+			a := &Alert{Time: now, Cat: "disk-space", Dev: dev, Detail: T("%.1f GiB free", free)}
+			switch lvl {
+			case 2:
+				a.Sev, a.Title = SevCrit, T("Disk almost FULL: %.0f%% used", pct)
+			case 1:
+				a.Sev, a.Title = SevWarn, T("Low disk space: %.0f%% used", pct)
+			default:
+				a.Sev, a.Title = SevNotice, T("Disk space back to normal: %.0f%% used", pct)
+			}
+			return a
+		})
 	}
 }
 
@@ -198,7 +205,7 @@ func psiFull(res string) (float64, bool) {
 	return 0, false
 }
 
-func (m *OSMonitor) pollPSI(now time.Time, emit func(*Alert)) {
+func (m *OSMonitor) pollPSI(now time.Time, emit func(func() *Alert)) {
 	for _, p := range psiLimits {
 		v, ok := psiFull(p.res)
 		if !ok {
@@ -211,16 +218,18 @@ func (m *OSMonitor) pollPSI(now time.Time, emit func(*Alert)) {
 		if lvl == prev {
 			continue
 		}
-		a := &Alert{Time: now, Cat: "pressure", Dev: p.res, Detail: fmt.Sprintf("PSI full avg10=%.1f%%", v)}
-		switch lvl {
-		case 2:
-			a.Sev, a.Title = SevCrit, T("System STALLING: out of %s", T(p.name))
-		case 1:
-			a.Sev, a.Title = SevWarn, T("System slowed down by %s pressure", T(p.name))
-		default:
-			a.Sev, a.Title = SevNotice, T("%s pressure back to normal", T(p.name))
-		}
-		emit(a)
+		emit(func() *Alert {
+			a := &Alert{Time: now, Cat: "pressure", Dev: p.res, Detail: fmt.Sprintf("PSI full avg10=%.1f%%", v)}
+			switch lvl {
+			case 2:
+				a.Sev, a.Title = SevCrit, T("System STALLING: out of %s", T(p.name))
+			case 1:
+				a.Sev, a.Title = SevWarn, T("System slowed down by %s pressure", T(p.name))
+			default:
+				a.Sev, a.Title = SevNotice, T("%s pressure back to normal", T(p.name))
+			}
+			return a
+		})
 	}
 }
 

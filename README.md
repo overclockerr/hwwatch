@@ -121,7 +121,7 @@ sudo hwwatch -probe     # load and attach every hook, print the result, exit
 | `-notify` | `notice` | minimum severity for desktop notifications, or `off` |
 | `-json` | | one JSON object per line on stdout |
 | `-log FILE` | | also append JSON lines to FILE |
-| `-lang` | `auto` | `en`, `pt`, or `auto` (from `LANG`) |
+| `-lang` | `auto` | terminal and desktop notification language: `en`, `pt`, or `auto` (from `LANG`) |
 | `-virtual` | | include virtual devices |
 | `-interval` | `5s` | sampling interval for sensors, IRQs and OS state |
 | `-irq-storm` | `100000` | interrupts/s on one IRQ considered a storm |
@@ -146,7 +146,7 @@ When running as root, notifications are delivered to every graphical session fou
 {"time":"2026-12-01T21:44:02.448-03:00","severity":"critical","category":"disk","device":"sdb","title":"Disk I/O error: MEDIUM error during read","detail":"sector 4660, 512 bytes"}
 ```
 
-`severity` and `category` are stable identifiers and are never translated; `title` and `detail` follow `-lang`.
+JSON output, the `-log` file and everything written to the systemd journal are always in English, whatever `-lang` says, so logs can be searched and parsed the same way on every machine. `-lang` only affects the interactive terminal and desktop notifications.
 
 ## How it works
 

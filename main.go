@@ -44,7 +44,7 @@ func main() {
 		noOS      = flag.Bool("no-os", false, "disable failed-service, disk-space and PSI monitoring")
 		diskWarn  = flag.Float64("disk-warn", 90, "disk usage % for a warning")
 		diskCrit  = flag.Float64("disk-crit", 97, "disk usage % for a critical alert")
-		langFlag  = flag.String("lang", "auto", "message language: en, pt, or auto (from LANG)")
+		langFlag  = flag.String("lang", "auto", "language of the terminal and desktop notifications: en, pt, or auto (from LANG); logs, JSON and the journal are always English")
 		check     = flag.Bool("check", false, "check (no root needed) that all targets exist in this kernel, then exit")
 		probe     = flag.Bool("probe", false, "load and attach every hook, print the result and exit (needs root)")
 		verbose   = flag.Bool("v", false, "list every attached hook at startup")
@@ -61,7 +61,7 @@ func main() {
 	}
 	// The BPF object is built for x86-64 (va_list, pt_regs and siginfo layout).
 	if runtime.GOARCH != "amd64" {
-		fatal(errors.New(T("unsupported architecture %s: x86-64 only", runtime.GOARCH)))
+		fatal(errors.New(C("unsupported architecture %s: x86-64 only", runtime.GOARCH)))
 	}
 	if *check {
 		os.Exit(Check())
@@ -80,7 +80,7 @@ func main() {
 	}
 
 	if os.Geteuid() != 0 {
-		fatal(errors.New(T("root required (CAP_BPF, CAP_PERFMON and CAP_SYS_ADMIN). Run: sudo hwwatch")))
+		fatal(errors.New(C("root required (CAP_BPF, CAP_PERFMON and CAP_SYS_ADMIN). Run: sudo hwwatch")))
 	}
 	if err := rlimit.RemoveMemlock(); err != nil {
 		fatal(err)
@@ -94,12 +94,12 @@ func main() {
 
 	mgr.AttachAll(false)
 	ok, failed, lines := mgr.Report(*verbose || *probe)
-	fmt.Fprintln(os.Stderr, T("hwwatch %s: %d eBPF hooks active, %d unavailable (kernel %s)", version, ok, failed, kernelRelease()))
+	fmt.Fprintln(os.Stderr, C("hwwatch %s: %d eBPF hooks active, %d unavailable (kernel %s)", version, ok, failed, kernelRelease()))
 	for _, l := range lines {
 		fmt.Fprintln(os.Stderr, l)
 	}
 	if ok == 0 {
-		fatal(errors.New(T("no hook could be attached")))
+		fatal(errors.New(C("no hook could be attached")))
 	}
 	if *probe {
 		return
@@ -135,7 +135,8 @@ func main() {
 				continue
 			}
 			// Recomputed per event: the wall clock may have been stepped.
-			sink.Emit(decode(ev, bootTime()))
+			bt := bootTime()
+			sink.Emit(func() *Alert { return decode(ev, bt) })
 		}
 	}()
 
@@ -153,8 +154,11 @@ func main() {
 			osmon.Poll(sink.Emit)
 		}
 		if d := sumPerCPU(mgr.shared["drops"], 0); d > lastDrops {
-			sink.Emit(&Alert{Time: now, Sev: SevWarn, Cat: "hwwatch",
-				Title: T("%d events lost (ring buffer full)", d-lastDrops)})
+			lost := d - lastDrops
+			sink.Emit(func() *Alert {
+				return &Alert{Time: now, Sev: SevWarn, Cat: "hwwatch",
+					Title: T("%d events lost (ring buffer full)", lost)}
+			})
 			lastDrops = d
 		}
 		sink.Flush(now)
@@ -171,7 +175,7 @@ func main() {
 	for {
 		select {
 		case <-sig:
-			fmt.Fprintln(os.Stderr, T("hwwatch: shutting down"))
+			fmt.Fprintln(os.Stderr, C("hwwatch: shutting down"))
 			return
 		case <-tick.C:
 			poll()
@@ -179,7 +183,7 @@ func main() {
 			// Modules loaded after startup (e.g. modprobe nvme) and
 			// transient failures (EBUSY).
 			if n := mgr.AttachAll(true); n > 0 {
-				fmt.Fprintln(os.Stderr, T("hwwatch: %d hooks attached late", n))
+				fmt.Fprintln(os.Stderr, C("hwwatch: %d hooks attached late", n))
 			}
 		}
 	}
@@ -216,7 +220,7 @@ func NewIRQMonitor(m *ebpf.Map, threshold uint64) *IRQMonitor {
 	return &IRQMonitor{m: m, threshold: threshold, last: map[uint32]uint64{}, storming: map[uint32]bool{}}
 }
 
-func (q *IRQMonitor) Poll(now time.Time, emit func(*Alert)) {
+func (q *IRQMonitor) Poll(now time.Time, emit func(func() *Alert)) {
 	var (
 		key  uint32
 		vals []uint64
@@ -239,9 +243,13 @@ func (q *IRQMonitor) Poll(now time.Time, emit func(*Alert)) {
 			storm := rate >= q.threshold
 			dev := fmt.Sprintf("irq %d %s", irq, irqName(int(irq)))
 			if storm && !q.storming[irq] {
-				emit(&Alert{Time: now, Sev: SevWarn, Cat: "irq", Dev: dev, Title: T("Interrupt storm: %d/s", rate)})
+				emit(func() *Alert {
+					return &Alert{Time: now, Sev: SevWarn, Cat: "irq", Dev: dev, Title: T("Interrupt storm: %d/s", rate)}
+				})
 			} else if !storm && q.storming[irq] {
-				emit(&Alert{Time: now, Sev: SevNotice, Cat: "irq", Dev: dev, Title: T("Interrupt rate back to normal: %d/s", rate)})
+				emit(func() *Alert {
+					return &Alert{Time: now, Sev: SevNotice, Cat: "irq", Dev: dev, Title: T("Interrupt rate back to normal: %d/s", rate)}
+				})
 			}
 			q.storming[irq] = storm
 		}
