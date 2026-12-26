@@ -12,6 +12,7 @@
     pause: "Pause", resume: "Resume",
     pending: (n) => `${n} new alert${n === 1 ? "" : "s"} while paused`,
     footer: (shown, total) => `Showing ${shown} of ${total} alerts · keeps the last ${maxItems}`,
+    footerGroups: (groups, shown, total) => `${groups} group${groups === 1 ? "" : "s"} · ${shown} of ${total} alerts · keeps the last ${maxItems}`,
     repeated: (n) => `×${n}`,
   };
 
@@ -32,7 +33,7 @@
   const $ = (id) => document.getElementById(id);
   const el = {
     list: $("alerts"), empty: $("empty"), footer: $("footer"), pending: $("pending"),
-    search: $("search"), category: $("category"), pause: $("pause"), pauseText: $("pause-text"),
+    search: $("search"), category: $("category"), group: $("group"), pause: $("pause"), pauseText: $("pause-text"),
     statusDot: $("status-dot"), statusText: $("status-text"), row: $("row"),
   };
 
@@ -45,6 +46,23 @@
   let queued = []; // alerts received while paused, oldest first
   let es = null;
   const filter = { sev: new Set(), cat: "", q: "" };
+
+  // Grouping: alerts with the same key share one row. The severity is always
+  // part of the key, so a critical alert is never hidden behind an info one.
+  const baseTitle = (a) => a.title.replace(/ \((?:repeated \d+×|\d+ changes) in [^()]*\)$/, "");
+  const GROUP = {
+    device: (a) => a.device || a.category,
+    event: (a) => `${a.category}|${baseTitle(a).replace(/\d+(?:\.\d+)?/g, "#")}`, // any device, any value
+    alert: (a) => `${a.category}|${a.device || ""}|${baseTitle(a)}`,
+  };
+  const GROUP_KEY = "hwwatch-group";
+  const maxMembers = 100; // rows shown when a group is expanded
+  let group = "";
+  try {
+    const g = localStorage.getItem(GROUP_KEY);
+    if (Object.hasOwn(GROUP, g)) group = g;
+  } catch { /* storage disabled */ }
+  const expanded = new Set(); // keys of the open groups
 
   const timeFmt = new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   const dateFmt = new Intl.DateTimeFormat("en", { day: "2-digit", month: "short" });
@@ -62,7 +80,7 @@
     return true;
   }
 
-  function renderRow(a, fresh) {
+  function renderRow(a, fresh, onClick) {
     const li = el.row.content.firstElementChild.cloneNode(true);
     const s = SEV[a.severity] || SEV.info;
     li.dataset.id = a.id;
@@ -93,6 +111,7 @@
     // Click expands the detail line (long kernel messages, addresses...).
     li.addEventListener("click", () => {
       if (window.getSelection().toString()) return; // let people select text
+      if (onClick) return onClick();
       det.classList.toggle("truncate");
       det.classList.toggle("whitespace-pre-wrap");
       det.classList.toggle("break-all");
@@ -106,7 +125,54 @@
     return li;
   }
 
+  function renderGroups() {
+    const groups = new Map(); // in order of the latest alert
+    let shown = 0;
+    for (const a of alerts) {
+      if (!matches(a)) continue;
+      shown++;
+      const key = `${a.severity}|${GROUP[group](a)}`;
+      const g = groups.get(key);
+      if (g) g.push(a); else groups.set(key, [a]);
+    }
+    const frag = document.createDocumentFragment();
+    for (const [key, list] of groups) {
+      if (list.length === 1) {
+        frag.appendChild(renderRow(list[0], false));
+        continue;
+      }
+      const open = expanded.has(key);
+      const li = renderRow(list[0], false, () => {
+        if (open) expanded.delete(key); else expanded.add(key);
+        renderAll();
+      });
+      li.setAttribute("aria-expanded", String(open));
+      const rep = li.querySelector(".rep");
+      // A summary row already stands for several events.
+      const events = list.reduce((n, a) => n + (a.repeats || 1), 0);
+      rep.textContent = `${STR.repeated(events)} ${open ? "▾" : "▸"}`;
+      rep.classList.remove("hidden");
+      frag.appendChild(li);
+      if (!open) continue;
+      for (const a of list.slice(0, maxMembers)) {
+        const m = renderRow(a, false);
+        m.classList.add("bg-zinc-50", "dark:bg-zinc-950");
+        frag.appendChild(m);
+      }
+    }
+    el.list.replaceChildren(frag);
+    renderMeta(shown);
+    el.footer.textContent = STR.footerGroups(groups.size, shown, alerts.length);
+  }
+
+  let renderTimer = null;
+  function renderSoon() { // many alerts may arrive at once
+    if (renderTimer) return;
+    renderTimer = setTimeout(() => { renderTimer = null; renderAll(); }, 250);
+  }
+
   function renderAll() {
+    if (group) return renderGroups();
     const frag = document.createDocumentFragment();
     let shown = 0;
     for (const a of alerts) {
@@ -159,7 +225,9 @@
       const n = el.list.querySelector(`[data-id="${old.id}"]`);
       if (n) n.remove();
     }
-    if (live && matches(a)) el.list.prepend(renderRow(a, true));
+    if (!live) return; // load() renders everything at the end
+    if (group) return renderSoon();
+    if (matches(a)) el.list.prepend(renderRow(a, true));
     renderMeta();
   }
 
@@ -173,6 +241,11 @@
     add(a, true);
   }
 
+  function clearQueue() {
+    queued = [];
+    el.pending.classList.add("hidden");
+  }
+
   async function load() {
     const r = await fetch("/api/alerts", { cache: "no-store" });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -180,6 +253,7 @@
     alerts = [];
     ids.clear();
     lastID = 0;
+    clearQueue(); // the list already has them; after a daemon restart their ids are stale
     for (let i = list.length - 1; i >= 0; i--) add(list[i], false);
     renderAll();
   }
@@ -236,14 +310,21 @@
     renderAll();
   });
 
+  el.group.value = group;
+  el.group.addEventListener("change", () => {
+    group = el.group.value;
+    expanded.clear();
+    try { localStorage.setItem(GROUP_KEY, group); } catch { /* until reload */ }
+    renderAll();
+  });
+
   el.pause.addEventListener("click", () => {
     paused = !paused;
     el.pause.setAttribute("aria-pressed", String(paused));
     el.pauseText.textContent = paused ? STR.resume : STR.pause;
     if (!paused) {
       for (const a of queued) add(a, true);
-      queued = [];
-      el.pending.classList.add("hidden");
+      clearQueue();
     }
     if (es && es.readyState === EventSource.OPEN) setStatus(paused ? "paused" : "live");
   });

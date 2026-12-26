@@ -2,7 +2,7 @@
 
 ## Build and test
 
-Requirements: Go ≥ 1.25, clang, libbpf headers (`libbpf` on Arch, `libbpf-dev` on Debian/Ubuntu, `libbpf-devel` on Fedora).
+Requirements: Go ≥ 1.26, clang, libbpf headers (`libbpf` on Arch, `libbpf-dev` on Debian/Ubuntu, `libbpf-devel` on Fedora).
 
 ```sh
 make            # builds bpf/hwwatch.bpf.o and the binary
@@ -12,7 +12,7 @@ make probe      # loads every program through the verifier and attaches it (root
 make selftest   # injects simulated faults and checks detection end to end (root)
 ```
 
-`bpf/hwwatch.bpf.o` is committed so that `go install` works without clang. Rebuild it with `make` whenever you change `bpf/hwwatch.bpf.c`, and commit both files together.
+`bpf/hwwatch.bpf.o` is committed so that `go install` works without clang. Rebuild it with `make` whenever you change `bpf/hwwatch.bpf.c`, and commit both files together with `bpf/SHA256SUMS`, which `make` updates and CI checks.
 
 ## Layout
 
@@ -21,6 +21,7 @@ make selftest   # injects simulated faults and checks detection end to end (root
 | `bpf/hwwatch.bpf.c` | every eBPF program; minimal CO-RE struct definitions |
 | `hooks.go` | loads each program in its own collection, attaches, retries, `-check` |
 | `event.go`, `mce.go`, `os_events.go` | decode raw events into alerts |
+| `uevent.go` | hotplug over netlink when `kobject_uevent_env` cannot be traced |
 | `sensors.go`, `ospoll.go` | userspace sampling (hwmon, systemd, disk space, PSI) |
 | `alert.go` | severities, dedup, terminal/journal/JSON output, desktop notifications |
 | `i18n.go`, `i18n_pt.go` | `T()`/`N()` and the Portuguese catalog |

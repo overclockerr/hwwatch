@@ -154,8 +154,10 @@ func decode(e *rawEvent, bootTime time.Time) *Alert {
 		a.Detail = T("%s address=0x%x syndrome=0x%x %s", s2, x[3], x[4], msg)
 
 	case evCPER:
-		sevs := []Severity{SevWarn, SevCrit, SevWarn, SevInfo}
-		names := []string{T("recoverable"), T("FATAL"), T("corrected"), T("informational")}
+		// GHES_SEV_* (include/acpi/ghes.h), not the CPER_SEV_* order: the
+		// kernel converts the severity before firing the tracepoint.
+		sevs := []Severity{SevInfo, SevWarn, SevWarn, SevCrit}
+		names := []string{T("informational"), T("corrected"), T("recoverable"), T("FATAL")}
 		i := min(int(x[0]), 3)
 		a.Cat, a.Sev, a.Dev = "firmware", sevs[i], s1
 		a.Title = T("Hardware error reported by firmware (APEI/CPER, %s)", names[i])
@@ -175,7 +177,7 @@ func decode(e *rawEvent, bootTime time.Time) *Alert {
 		a.Cat, a.Dev = "pcie", s1
 		a.Title = T("PCIe link now at %s (max %s)", pcieSpeed(x[1]), pcieSpeed(x[2]))
 		a.Detail = T("reason: %s", pick(reasons, x[0]))
-		a.Key = "pcielink " + s1
+		a.Key, a.Chatty = "pcielink "+s1, true
 
 	case evPCIHotplug:
 		evs := []string{T("link up"), T("link down"), T("card present"), T("card removed")}
@@ -298,7 +300,7 @@ func decode(e *rawEvent, bootTime time.Time) *Alert {
 	case evCooling:
 		a.Cat, a.Dev = "thermal", s1
 		a.Title = T("Cooling device set to level %d", x[0])
-		a.Key = "cooling " + s1
+		a.Key, a.Chatty = "cooling "+s1, true
 
 	case evACPI:
 		a.Cat, a.Dev = "acpi", s2+" "+s1

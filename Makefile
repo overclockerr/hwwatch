@@ -2,6 +2,9 @@ PREFIX  ?= /usr/local
 CLANG   ?= clang
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 ARCH    := $(shell uname -m)
+# Used by "make web": address of the web UI and extra hwwatch flags.
+WEB_ADDR ?= 127.0.0.1:9090
+ARGS     ?=
 
 # Debian/Ubuntu keep <asm/types.h> in a multiarch directory that clang does
 # not search when targeting BPF.
@@ -16,6 +19,7 @@ all: hwwatch
 
 bpf/hwwatch.bpf.o: bpf/hwwatch.bpf.c
 	$(CLANG) $(BPF_CFLAGS) -c $< -o $@
+	sha256sum bpf/hwwatch.bpf.c bpf/hwwatch.bpf.o > bpf/SHA256SUMS
 
 hwwatch: bpf/hwwatch.bpf.o $(wildcard *.go) go.mod $(wildcard web/templates/* web/static/*)
 	go build -trimpath -ldflags "$(GO_LDFLAGS)" -o $@ .
@@ -28,6 +32,13 @@ css:
 test: bpf/hwwatch.bpf.o
 	go vet ./...
 	go test ./...
+
+# Needs root: runs the monitor with the web UI in the foreground, without
+# systemd and without installing anything. Ctrl+C stops it.
+# Example: make web WEB_ADDR=127.0.0.1:8080 ARGS="-notify off"
+web: hwwatch
+	@echo "Web UI: http://$(WEB_ADDR)/ (Ctrl+C to stop)"
+	sudo ./hwwatch -web $(WEB_ADDR) $(ARGS)
 
 # No root needed: checks that every target exists in the running kernel.
 check: hwwatch
@@ -62,4 +73,4 @@ uninstall:
 clean:
 	rm -rf hwwatch dist
 
-.PHONY: all css test check probe selftest dist install uninstall clean
+.PHONY: all css test web check probe selftest dist install uninstall clean

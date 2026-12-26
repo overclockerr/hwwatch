@@ -57,8 +57,8 @@ func NewWebHub(size int) *WebHub {
 }
 
 // Publish stores a copy of a and sends it to every subscriber. It never
-// blocks: a browser that falls behind misses live events and resyncs from
-// the history when it reconnects.
+// blocks: when a browser falls behind, its stream refills the gap from the
+// history (see sendFrom).
 func (h *WebHub) Publish(a *Alert) {
 	c := *a
 	w := &webAlert{Alert: &c}
@@ -98,12 +98,13 @@ func (h *WebHub) Snapshot(since uint64) []*webAlert {
 	return out
 }
 
-func (h *WebHub) subscribe() chan *webAlert {
+// subscribe also returns the id of the newest alert already published.
+func (h *WebHub) subscribe() (chan *webAlert, uint64) {
 	ch := make(chan *webAlert, 256)
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.subs[ch] = struct{}{}
-	h.mu.Unlock()
-	return ch
+	return ch, h.lastID
 }
 
 func (h *WebHub) unsubscribe(ch chan *webAlert) {
@@ -284,7 +285,7 @@ func (w *WebServer) alerts(c *gin.Context) {
 // Last-Event-ID; either way, what was missed is replayed from the history
 // first. Subscribing before the replay means nothing falls in between.
 func (w *WebServer) stream(c *gin.Context) {
-	ch := w.hub.subscribe()
+	ch, last := w.hub.subscribe()
 	defer w.hub.unsubscribe(ch)
 
 	c.Header("Content-Type", "text/event-stream")
@@ -300,7 +301,6 @@ func (w *WebServer) stream(c *gin.Context) {
 	if resume == "" {
 		resume = c.Query("since") // first connection, after loading /api/alerts
 	}
-	var last uint64
 	if id, err := strconv.ParseUint(resume, 10, 64); err == nil {
 		last = id
 		for _, a := range w.hub.Snapshot(id) {
@@ -324,11 +324,26 @@ func (w *WebServer) stream(c *gin.Context) {
 			if a.ID <= last {
 				continue // already sent from the history
 			}
-			writeSSE(c.Writer, a)
-			last = a.ID
+			last = w.hub.sendFrom(c.Writer, a, last)
 		}
 		c.Writer.Flush()
 	}
+}
+
+// sendFrom writes a, preceded by any alert between last and a that did not fit
+// in the subscriber's queue. It returns the id of the last alert written.
+func (h *WebHub) sendFrom(w io.Writer, a *webAlert, last uint64) uint64 {
+	if a.ID > last+1 {
+		for _, m := range h.Snapshot(last) {
+			writeSSE(w, m)
+			last = m.ID
+		}
+	}
+	if a.ID > last {
+		writeSSE(w, a)
+		last = a.ID
+	}
+	return last
 }
 
 func writeSSE(w io.Writer, a *webAlert) {

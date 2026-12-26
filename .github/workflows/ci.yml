@@ -21,6 +21,11 @@ jobs:
       - name: Install clang and libbpf headers
         run: sudo apt-get update && sudo apt-get install -y clang libbpf-dev
 
+      # Before rebuilding: fails if the C source or the committed object was
+      # changed without running make and committing both (and SHA256SUMS).
+      - name: Committed eBPF object is up to date
+        run: sha256sum -c bpf/SHA256SUMS
+
       - name: Rebuild the eBPF object from source
         run: touch bpf/hwwatch.bpf.c && make bpf/hwwatch.bpf.o
 

@@ -47,19 +47,31 @@ type hook struct {
 	module   string
 	fallback string // alternative kprobe program, if any
 	usedKp   bool
+	netlink  bool // events come from UeventListener instead
+	tries    int  // failed attempts, not counting a missing module
 	link     link.Link
 	err      error
 }
 
 var errModuleMissing = errors.New("module not loaded")
 
+// maxTries: a function that cannot be traced at all also fails with EBUSY, and
+// each attempt leaves a message in the kernel log.
+const maxTries = 4
+
 // retryable: worth trying again later (module missing, resource busy).
 func (h *hook) retryable() bool {
+	if h.netlink {
+		return false
+	}
 	return h.err == nil || errors.Is(h.err, errModuleMissing) ||
-		errors.Is(h.err, unix.EBUSY) || errors.Is(h.err, unix.EAGAIN)
+		(h.tries < maxTries && (errors.Is(h.err, unix.EBUSY) || errors.Is(h.err, unix.EAGAIN)))
 }
 
 func (h *hook) kind() string {
+	if h.netlink {
+		return "netlink"
+	}
 	if h.usedKp {
 		return "kprobe"
 	}
@@ -70,6 +82,26 @@ func (h *hook) kind() string {
 		return "fexit"
 	}
 	return "fentry"
+}
+
+// btfName is the BTF type that proves the target exists.
+func (h *hook) btfName() string {
+	if h.attach == ebpf.AttachTraceRawTp {
+		return "btf_trace_" + h.target
+	}
+	return h.target
+}
+
+// clearBuiltin drops the module requirement of targets found in vmlinux.
+func clearBuiltin(hooks []*hook, kernel *btf.Spec) {
+	for _, h := range hooks {
+		if h.module == "" {
+			continue
+		}
+		if _, err := kernel.AnyTypeByName(h.btfName()); err == nil {
+			h.module = ""
+		}
+	}
 }
 
 type Manager struct {
@@ -104,6 +136,10 @@ func NewManager() (*Manager, error) {
 	spec, hooks, err := loadSpec()
 	if err != nil {
 		return nil, err
+	}
+	// Drivers built into the kernel (CONFIG_...=y) have no module to wait for.
+	if kernel, err := btf.LoadKernelSpec(); err == nil {
+		clearBuiltin(hooks, kernel)
 	}
 	m := &Manager{spec: spec, hooks: hooks, shared: map[string]*ebpf.Map{}}
 	for _, name := range sharedMaps {
@@ -144,6 +180,8 @@ func (m *Manager) AttachAll(retry bool) (attached int) {
 		}
 		if h.err == nil {
 			attached++
+		} else {
+			h.tries++
 		}
 	}
 	return attached
@@ -178,6 +216,23 @@ func (m *Manager) attach(h *hook, prog string, cache *btf.Cache) error {
 	return nil
 }
 
+// UeventFallback opens the netlink listener if the hotplug hook could not be
+// attached. It returns nil when the hook works.
+func (m *Manager) UeventFallback() (*UeventListener, error) {
+	for _, h := range m.hooks {
+		if h.target != ueventTarget || h.link != nil {
+			continue
+		}
+		l, err := NewUeventListener()
+		if err != nil {
+			return nil, err
+		}
+		h.netlink = true
+		return l, nil
+	}
+	return nil, nil
+}
+
 func moduleLoaded(name string) bool {
 	_, err := os.Stat("/sys/kernel/btf/" + name)
 	return err == nil
@@ -186,7 +241,7 @@ func moduleLoaded(name string) bool {
 // Report lists the state of every hook.
 func (m *Manager) Report(verbose bool) (ok, failed int, lines []string) {
 	for _, h := range m.hooks {
-		if h.link != nil {
+		if h.link != nil || h.netlink {
 			ok++
 			if verbose {
 				lines = append(lines, fmt.Sprintf("  ✓ %-10s %s", h.kind(), h.target))
@@ -249,10 +304,7 @@ func Check() int {
 	modSpecs := map[string]*btf.Spec{}
 	missing := 0
 	for _, h := range hooks {
-		name := h.target
-		if h.attach == ebpf.AttachTraceRawTp {
-			name = "btf_trace_" + name
-		}
+		name := h.btfName()
 		where := "vmlinux"
 		_, err := kernel.AnyTypeByName(name)
 		if err != nil && h.module != "" {

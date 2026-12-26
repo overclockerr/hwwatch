@@ -37,7 +37,7 @@ hwwatch hooks into ~60 kernel tracepoints and functions and turns what it sees i
 | SATA / SCSI | `tp ata_eh_link_autopsy`, `ata_port_freeze`, `scsi_dispatch_cmd_timeout` | |
 | GPU (amdgpu) | `fentry amdgpu_job_timedout`, `fexit amdgpu_device_gpu_recover` | `GPU hang: job timed out on a command ring` |
 | Network | `fentry netif_carrier_on/off`, `tp net_dev_xmit_timeout` | `Network link DOWN` |
-| Hotplug, any subsystem | `fentry kobject_uevent_env` (kprobe fallback) | USB with vendor/product, disks, monitors, PCI, CPUs |
+| Hotplug, any subsystem | `fentry kobject_uevent_env` (kprobe, then netlink fallback) | USB with vendor/product, disks, monitors, PCI, CPUs |
 | USB | `fentry usb_reset_device` | |
 | Drivers | `fexit really_probe` (probe failures), `tp device_pm_callback_end` | |
 | Thermal (kernel) | `tp thermal_zone_trip`, `cdev_update`, `fentry thermal_zone_device_critical` | |
@@ -75,7 +75,7 @@ The last row is the safety net: it catches failures no specific tracepoint cover
 | `warning` | yes | yes: corrected errors, link down, high temperature, `dev_err` |
 | `critical` | yes | yes, critical urgency: uncorrected errors, media errors, GPU hang |
 
-Repeated `warning`/`critical` alerts within 10 s are grouped ("repeated N×"). Notifications are capped at 8 per 30 s; the rest stays in the log. Virtual devices (Docker veths, loop devices...) are hidden unless you pass `-virtual`.
+Repeated `warning`/`critical` alerts within 10 s are grouped ("repeated N×"). Repeated `info` events of the same device or port (such as a GPU changing its PCIe link speed to save power) are grouped too: the first ones are shown, then a summary with the latest state after 1 minute and at growing intervals of up to 15 minutes. Notifications are capped at 8 per 30 s; the rest stays in the log. Virtual devices (Docker veths, loop devices...) are hidden unless you pass `-virtual`.
 
 ## Requirements
 
@@ -94,7 +94,7 @@ tar xzf hwwatch-*-linux-amd64.tar.gz && cd hwwatch-*-linux-amd64
 sudo install -m755 hwwatch /usr/local/bin/
 ```
 
-**With Go** (≥ 1.25; the compiled eBPF object is committed, so clang is not needed):
+**With Go** (≥ 1.26; the compiled eBPF object is committed, so clang is not needed):
 
 ```sh
 go install github.com/overclockerr/hwwatch@latest
@@ -121,6 +121,7 @@ sudo hwwatch -probe     # load and attach every hook, print the result, exit
 | `-notify` | `notice` | minimum severity for desktop notifications, or `off` |
 | `-json` | | one JSON object per line on stdout |
 | `-log FILE` | | also append JSON lines to FILE |
+| `-log-max-mb N` | `50` | rotate FILE to `FILE.1` at this size in MiB; `0` disables it |
 | `-web ADDR` | off | serve the web UI on ADDR, e.g. `127.0.0.1:9090` |
 | `-web-history N` | `1000` | recent alerts kept for the web UI |
 | `-lang` | `auto` | terminal and desktop notification language: `en`, `pt`, or `auto` (from `LANG`) |
@@ -145,11 +146,13 @@ When running as root, notifications are delivered to every graphical session fou
 
 ### Web UI
 
+From a source checkout, `make web` builds hwwatch and starts the monitor with the web UI in the foreground, without systemd or installing anything (Ctrl+C stops it). Options: `make web WEB_ADDR=127.0.0.1:8080 ARGS="-notify off"`. If the systemd service is running it already uses port 9090, so stop it or choose another port. Without make:
+
 ```sh
 sudo hwwatch -web 127.0.0.1:9090 -log /var/log/hwwatch.jsonl
 ```
 
-Open <http://localhost:9090/> for a live view of the alerts: counters per severity (click to filter), search, category filter, a pause button and a light/dark/system theme switch (remembered by the browser). New alerts arrive instantly over Server-Sent Events, and the page catches up on its own after a reconnect or a daemon restart. With `-log`, the history is preloaded from the tail of that file. The page is always in English, like the log, JSON and the journal.
+Open <http://localhost:9090/> for a live view of the alerts: counters per severity (click to filter), search, category filter, grouping by port/device, event or alert (click a group to expand it), a pause button and a light/dark/system theme switch (remembered by the browser). New alerts arrive instantly over Server-Sent Events, and the page catches up on its own after a reconnect or a daemon restart. With `-log`, the history is preloaded from the tail of that file. The page is always in English, like the log, JSON and the journal.
 
 Everything (Gin server, page, Tailwind stylesheet and the Inter font) is compiled into the binary: no CDN, works offline. There is no authentication, so keep it on `127.0.0.1` (requests addressed to other host names are refused, which blocks DNS rebinding) and reach it remotely through an SSH tunnel: `ssh -L 9090:localhost:9090 host`. The systemd service starts it on `127.0.0.1:9090`; to change the address or turn it off, edit `-web` in `ExecStart` with `sudo systemctl edit --full hwwatch`.
 
@@ -168,7 +171,7 @@ JSON output, the `-log` file and everything written to the systemd journal are a
 - **One collection per program.** Every eBPF program is loaded and attached on its own, sharing only the maps. If a kernel update renames a function, only that hook is lost; startup prints which ones and why (including the verifier's reason).
 - **CO-RE without vmlinux.h.** The C side declares only the struct fields it reads; offsets are relocated at load time from the running kernel's BTF.
 - **Offline validation.** `hwwatch -check` resolves every target *and* every CO-RE relocation against `/sys/kernel/btf` without root, so incompatibilities show up before anything touches the kernel.
-- **Fallbacks and retries.** `kobject_uevent_env` falls back to a kprobe if its fentry cannot be attached. Hooks in modules that load later (e.g. `modprobe nvme`) and transient failures are retried every 30 s.
+- **Fallbacks and retries.** `kobject_uevent_env` falls back to a kprobe if its fentry cannot be attached and, on kernels that do not allow tracing it at all, to the netlink uevent channel that udev uses (`-check` cannot tell; `-probe` shows which one is in use). Hooks in modules that load later (e.g. `modprobe nvme`) are retried every 30 s; other transient failures, a few times.
 - **Low overhead.** Hot paths (`nvme_complete_rq`, `irq_handler_entry`, `printk`) filter in the kernel and only emit on errors; interrupts are counted, not streamed.
 
 ## Compatibility

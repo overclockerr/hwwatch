@@ -96,7 +96,7 @@ func decodeOS(a *Alert, e *rawEvent, s1, s2, s3 string) bool {
 		}
 		det = append(det, T("process %s[%d]", s2, x[2]))
 		a.Detail = strings.Join(det, ", ")
-		a.Key = "kwarn " + loc
+		a.Key = fmt.Sprintf("kwarn %x", x[1])
 
 	case evOops:
 		a.Cat, a.Sev, a.Dev = "kernel", SevCrit, symbolize(x[1])
@@ -157,7 +157,11 @@ func decodeOS(a *Alert, e *rawEvent, s1, s2, s3 string) bool {
 		if delta > 2*time.Second || delta < -2*time.Second {
 			a.Sev = SevNotice
 		}
-		a.Title = T("System clock stepped by %+v", delta.Round(time.Millisecond))
+		step := delta.Round(time.Millisecond).String()
+		if !strings.HasPrefix(step, "-") {
+			step = "+" + step
+		}
+		a.Title = T("System clock stepped by %s", step)
 		a.Detail = T("by %s", s1)
 
 	case evModuleLoad:
@@ -202,7 +206,12 @@ var kernelPatterns = []struct {
 	{"blocked for more than", SevInfo, ""}, // sched_process_hang
 	{"Out of memory", SevInfo, ""},         // oom_kill_process
 	{"oom-kill", SevInfo, ""},
-	{"BUG:", SevInfo, ""}, // __die / __warn
+	{"BUG: unable to handle", SevInfo, ""},    // __die
+	{"BUG: kernel NULL pointer", SevInfo, ""}, // __die
+	{"BUG: sleeping function", SevWarn, N("Kernel bug")},
+	{"BUG: scheduling while atomic", SevWarn, N("Kernel bug")},
+	// Workqueue lockups, bad page state, KASAN...: no other hook sees them.
+	{"BUG:", SevCrit, N("Serious kernel bug")},
 	{"Oops", SevInfo, ""},
 	{"WARNING:", SevInfo, ""},
 	{"EXT4-fs error", SevInfo, ""}, // ext4_error
@@ -246,7 +255,9 @@ type ksym struct {
 	name string
 }
 
-// symbolize turns a kernel address into "function+0xoff [module]".
+// symbolize turns a kernel address into "function+0xoff [module]". The raw
+// address is never shown when it cannot be resolved: alerts reach the web UI
+// and notifications, and a kernel address there would defeat KASLR.
 func symbolize(addr uint64) string {
 	ksymOnce.Do(func() {
 		f, err := os.Open("/proc/kallsyms")
@@ -274,7 +285,7 @@ func symbolize(addr uint64) string {
 	})
 	i := sort.Search(len(ksyms), func(i int) bool { return ksyms[i].addr > addr }) - 1
 	if i < 0 || addr == 0 {
-		return fmt.Sprintf("0x%x", addr)
+		return T("unknown function")
 	}
 	s := ksyms[i]
 	name, mod, _ := strings.Cut(s.name, " ")

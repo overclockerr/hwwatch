@@ -13,3 +13,7 @@ First public release.
 - Terminal, journal, JSON and desktop notification output; deduplication and rate limiting.
 - Web UI (`-web`): live alert view in the browser, built with Gin, Tailwind CSS and Inter, embedded in the binary.
 - English and Brazilian Portuguese messages in the terminal and desktop notifications; logs, JSON and the journal are always English.
+- The `-log` file is rotated to `FILE.1` at 50 MiB (`-log-max-mb`).
+- `make web` runs the monitor and the web UI in the foreground, without systemd.
+- Repeated `info` events are grouped per device or port into periodic summaries; the web UI can group alerts by port/device, event or alert.
+- Hotplug events are read from netlink on kernels that do not allow tracing `kobject_uevent_env`; hooks that cannot be attached are no longer retried forever.

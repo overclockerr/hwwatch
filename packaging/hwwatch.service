@@ -11,8 +11,11 @@ Restart=on-failure
 RestartSec=5
 
 # BPF + reading kernel-module BTF (SYS_ADMIN); SETUID/SETGID to run
-# notify-send as the user of each graphical session.
-CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_ADMIN CAP_SYS_RESOURCE CAP_SETUID CAP_SETGID
+# notify-send and "systemctl --user" as the user of each graphical session.
+# DAC_READ_SEARCH: look inside /run/user/<uid> (mode 0700) to find sessions.
+# SYSLOG: read real addresses from /proc/kallsyms to name kernel functions.
+# SYS_PTRACE: read /proc/<pid>/exe of crashing processes of other users.
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_ADMIN CAP_SYS_RESOURCE CAP_SETUID CAP_SETGID CAP_DAC_READ_SEARCH CAP_SYSLOG CAP_SYS_PTRACE
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=/var/log

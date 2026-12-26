@@ -37,6 +37,7 @@ func main() {
 		notifySev = flag.String("notify", "notice", "minimum severity for desktop notifications, or \"off\"")
 		jsonOut   = flag.Bool("json", false, "JSON output (one object per line)")
 		logPath   = flag.String("log", "", "also append events as JSON lines to this file")
+		logMax    = flag.Int64("log-max-mb", 50, "rotate the -log file to FILE.1 when it reaches this size in MiB (0 = never)")
 		virtual   = flag.Bool("virtual", false, "include virtual devices (veth, loop, docker...)")
 		interval  = flag.Duration("interval", 5*time.Second, "sampling interval for sensors, IRQs and OS state")
 		irqStorm  = flag.Uint64("irq-storm", 100000, "interrupts/s on a single IRQ considered a storm")
@@ -65,11 +66,14 @@ func main() {
 	if runtime.GOARCH != "amd64" {
 		fatal(errors.New(C("unsupported architecture %s: x86-64 only", runtime.GOARCH)))
 	}
+	if *interval <= 0 {
+		fatal(errors.New(C("-interval must be greater than zero")))
+	}
 	if *check {
 		os.Exit(Check())
 	}
 
-	cfg := Config{JSON: *jsonOut, LogPath: *logPath, Virtual: *virtual}
+	cfg := Config{JSON: *jsonOut, LogPath: *logPath, LogMax: *logMax << 20, Virtual: *virtual}
 	var err error
 	if cfg.MinSev, err = parseSeverity(*minSev); err != nil {
 		fatal(err)
@@ -94,13 +98,20 @@ func main() {
 	}
 	defer mgr.Close()
 
-	mgr.AttachAll(false)
+	attached := mgr.AttachAll(false)
+	uevents, err := mgr.UeventFallback()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "hwwatch:", err)
+	}
 	ok, failed, lines := mgr.Report(*verbose || *probe)
 	fmt.Fprintln(os.Stderr, C("hwwatch %s: %d eBPF hooks active, %d unavailable (kernel %s)", version, ok, failed, kernelRelease()))
 	for _, l := range lines {
 		fmt.Fprintln(os.Stderr, l)
 	}
-	if ok == 0 {
+	if uevents != nil {
+		fmt.Fprintln(os.Stderr, C("hwwatch: hotplug events via netlink (this kernel does not allow tracing %s)", ueventTarget))
+	}
+	if attached == 0 {
 		fatal(errors.New(C("no hook could be attached")))
 	}
 	if *probe {
@@ -163,6 +174,10 @@ func main() {
 			sink.Emit(func() *Alert { return decode(ev, bt) })
 		}
 	}()
+
+	if uevents != nil {
+		go uevents.Run(sink.Emit)
+	}
 
 	sensors := NewSensors()
 	irqs := NewIRQMonitor(mgr.shared["irq_counts"], *irqStorm)

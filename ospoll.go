@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"os/user"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -27,11 +25,15 @@ type OSMonitor struct {
 	levels map[string]int
 	taint  uint64
 	first  bool
+
+	// Replaced in tests.
+	units    func(*session) ([]string, error)
+	sessions func() []session
 }
 
 func NewOSMonitor(diskWarn, diskCrit float64) *OSMonitor {
 	m := &OSMonitor{DiskWarn: diskWarn, DiskCrit: diskCrit, failed: map[string]bool{},
-		levels: map[string]int{}, first: true}
+		levels: map[string]int{}, first: true, units: failedUnits, sessions: desktopSessions}
 	// Taint flags already set at startup do not raise alerts.
 	if b, err := os.ReadFile("/proc/sys/kernel/tainted"); err == nil {
 		m.taint, _ = strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64)
@@ -60,25 +62,27 @@ func (m *OSMonitor) Poll(emit func(func() *Alert)) {
 
 func (m *OSMonitor) pollServices(now time.Time, emit func(func() *Alert)) {
 	cur := map[string]bool{}
-	for _, u := range failedUnits(nil) {
-		cur["system "+u] = true
-	}
-	// User services (pipewire, wireplumber...) of every logged-in user.
-	if os.Geteuid() == 0 {
-		dirs, _ := filepath.Glob("/run/user/*")
-		for _, d := range dirs {
-			uid, err := strconv.Atoi(filepath.Base(d))
-			if err != nil || uid < 1000 {
-				continue
+	polled := map[string]bool{} // scopes whose state is known in this round
+	add := func(scope string, sess *session) {
+		units, err := m.units(sess)
+		if err != nil {
+			// Unknown is not "nothing failed": keep the previous state.
+			for k := range m.failed {
+				if sc, _, _ := strings.Cut(k, " "); sc == scope {
+					cur[k] = true
+				}
 			}
-			u, err := user.LookupId(strconv.Itoa(uid))
-			if err != nil {
-				continue
-			}
-			for _, unit := range failedUnits([]string{"--user", "--machine=" + u.Username + "@.host"}) {
-				cur[u.Username+" "+unit] = true
-			}
+			return
 		}
+		polled[scope] = true
+		for _, u := range units {
+			cur[scope+" "+u] = true
+		}
+	}
+	add("system", nil)
+	// User services (pipewire, wireplumber...) of every logged-in user.
+	for _, sess := range m.sessions() {
+		add(sess.name, &sess)
 	}
 	for k := range cur {
 		if !m.failed[k] {
@@ -99,8 +103,8 @@ func (m *OSMonitor) pollServices(now time.Time, emit func(func() *Alert)) {
 		}
 	}
 	for k := range m.failed {
-		if !cur[k] {
-			_, unit, _ := strings.Cut(k, " ")
+		scope, unit, _ := strings.Cut(k, " ")
+		if !cur[k] && polled[scope] { // a user who logged out is not a recovery
 			emit(func() *Alert {
 				return &Alert{Time: now, Sev: SevNotice, Cat: "service", Dev: unit, Title: T("Service recovered from failed state")}
 			})
@@ -109,13 +113,23 @@ func (m *OSMonitor) pollServices(now time.Time, emit func(func() *Alert)) {
 	m.failed = cur
 }
 
-func failedUnits(extra []string) []string {
+// failedUnits lists the failed units of the system manager or, with a session,
+// of that user's manager. It runs as the user instead of using
+// --machine=user@.host, which starts a transient unit and a PAM login session
+// on every call.
+func failedUnits(sess *session) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	args := append(extra, "list-units", "--state=failed", "--no-legend", "--plain", "--no-pager")
-	out, err := exec.CommandContext(ctx, "systemctl", args...).Output()
+	args := []string{"list-units", "--state=failed", "--no-legend", "--plain", "--no-pager"}
+	var cmd *exec.Cmd
+	if sess == nil {
+		cmd = exec.CommandContext(ctx, "systemctl", args...)
+	} else {
+		cmd = sess.command(ctx, "systemctl", append([]string{"--user"}, args...)...)
+	}
+	out, err := cmd.Output()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var units []string
 	for _, l := range strings.Split(string(out), "\n") {
@@ -123,7 +137,7 @@ func failedUnits(extra []string) []string {
 			units = append(units, f[0])
 		}
 	}
-	return units
+	return units, nil
 }
 
 // ------------------------------------------------------------- disk space

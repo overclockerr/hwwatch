@@ -38,7 +38,7 @@ A tabela completa de hooks está no [README em inglês](README.md#what-it-monito
 | `warning` (ALERTA) | sim | sim: erro corrigido, link caiu, temperatura alta, `dev_err` |
 | `critical` (CRÍTICO) | sim | sim, urgência crítica: erro não corrigido, erro de mídia, GPU travada |
 
-Alertas `warning`/`critical` repetidos em 10 s são agrupados ("repetiu N×"). As notificações são limitadas a 8 a cada 30 s; o excesso fica só no log. Dispositivos virtuais (veth do Docker, loop...) ficam ocultos, a menos que você use `-virtual`.
+Alertas `warning`/`critical` repetidos em 10 s são agrupados ("repetiu N×"). Eventos `info` repetidos do mesmo dispositivo ou porta (como a GPU mudando a velocidade do link PCIe para economizar energia) também: os primeiros aparecem e depois vem um resumo com o estado mais recente, após 1 minuto e em intervalos crescentes de até 15 minutos. As notificações são limitadas a 8 a cada 30 s; o excesso fica só no log. Dispositivos virtuais (veth do Docker, loop...) ficam ocultos, a menos que você use `-virtual`.
 
 ## Requisitos
 
@@ -57,7 +57,7 @@ tar xzf hwwatch-*-linux-amd64.tar.gz && cd hwwatch-*-linux-amd64
 sudo install -m755 hwwatch /usr/local/bin/
 ```
 
-**Com Go** (≥ 1.25; o objeto eBPF compilado está no repositório, então não precisa de clang):
+**Com Go** (≥ 1.26; o objeto eBPF compilado está no repositório, então não precisa de clang):
 
 ```sh
 go install github.com/overclockerr/hwwatch@latest
@@ -85,6 +85,7 @@ sudo hwwatch -probe     # carrega e anexa todos os hooks, mostra o resultado e s
 | `-json` | | um objeto JSON por linha na saída |
 | `-log ARQUIVO` | | também grava as linhas JSON em ARQUIVO |
 | `-web ENDEREÇO` | desligado | serve a interface web em ENDEREÇO, ex.: `127.0.0.1:9090` |
+| `-log-max-mb N` | `50` | renomeia ARQUIVO para `ARQUIVO.1` ao atingir esse tamanho em MiB; `0` desativa |
 | `-web-history N` | `1000` | alertas recentes mantidos para a interface web |
 | `-lang` | `auto` | idioma do terminal e das notificações: `en`, `pt` ou `auto` (pelo `LANG`) |
 | `-virtual` | | inclui dispositivos virtuais |
@@ -108,11 +109,13 @@ Rodando como root, as notificações são entregues a cada sessão gráfica enco
 
 ### Interface web
 
+No diretório do código, `make web` compila o hwwatch e inicia o monitor com a interface web em primeiro plano, sem systemd e sem instalar nada (Ctrl+C encerra). Opções: `make web WEB_ADDR=127.0.0.1:8080 ARGS="-notify off"`. Se o serviço do systemd estiver rodando, ele já ocupa a porta 9090: pare o serviço ou escolha outra porta. Sem o make:
+
 ```sh
 sudo hwwatch -web 127.0.0.1:9090 -log /var/log/hwwatch.jsonl
 ```
 
-Abra <http://localhost:9090/> para acompanhar os alertas ao vivo: contadores por severidade (clique para filtrar), busca, filtro por categoria, botão de pausa e seletor de tema claro/escuro/sistema (lembrado pelo navegador). Novos alertas chegam na hora via Server-Sent Events, e a página se atualiza sozinha após uma reconexão ou um reinício do daemon. Com `-log`, o histórico é pré-carregado do final desse arquivo. A página fica sempre em inglês, como o log, o JSON e o journal.
+Abra <http://localhost:9090/> para acompanhar os alertas ao vivo: contadores por severidade (clique para filtrar), busca, filtro por categoria, agrupamento por porta/dispositivo, evento ou alerta (clique no grupo para expandir), botão de pausa e seletor de tema claro/escuro/sistema (lembrado pelo navegador). Novos alertas chegam na hora via Server-Sent Events, e a página se atualiza sozinha após uma reconexão ou um reinício do daemon. Com `-log`, o histórico é pré-carregado do final desse arquivo. A página fica sempre em inglês, como o log, o JSON e o journal.
 
 Tudo (servidor Gin, página, CSS do Tailwind e a fonte Inter) é compilado dentro do binário: sem CDN, funciona offline. Não há autenticação, então mantenha em `127.0.0.1` (requisições para outros nomes de host são recusadas, o que bloqueia DNS rebinding) e acesse remotamente por túnel SSH: `ssh -L 9090:localhost:9090 host`. O serviço do systemd já a inicia em `127.0.0.1:9090`; para mudar o endereço ou desligá-la, edite o `-web` no `ExecStart` com `sudo systemctl edit --full hwwatch`.
 
@@ -127,7 +130,7 @@ A saída JSON, o arquivo do `-log` e tudo que vai para o journal do systemd fica
 - **Uma coleção por programa.** Cada programa eBPF é carregado e anexado sozinho, compartilhando apenas os mapas. Se uma atualização do kernel renomear uma função, só aquele hook é perdido; a inicialização mostra quais e por quê, incluindo o motivo dado pelo verificador.
 - **CO-RE sem vmlinux.h.** O código C declara apenas os campos que lê; os offsets são corrigidos na carga a partir do BTF do kernel em execução.
 - **Validação sem root.** `hwwatch -check` resolve cada alvo *e* cada relocação CO-RE contra `/sys/kernel/btf`, então incompatibilidades aparecem antes de qualquer coisa tocar o kernel.
-- **Alternativas e novas tentativas.** `kobject_uevent_env` usa um kprobe se o fentry não puder ser anexado. Hooks de módulos carregados depois (ex.: `modprobe nvme`) e falhas transitórias são tentados de novo a cada 30 s.
+- **Alternativas e novas tentativas.** `kobject_uevent_env` usa um kprobe se o fentry não puder ser anexado e, em kernels que não permitem rastrear essa função, o canal netlink que o udev usa (o `-check` não detecta isso; o `-probe` mostra qual está em uso). Hooks de módulos carregados depois (ex.: `modprobe nvme`) são tentados de novo a cada 30 s; outras falhas transitórias, só algumas vezes.
 - **Baixo custo.** Caminhos quentes (`nvme_complete_rq`, `irq_handler_entry`, `printk`) filtram no kernel e só emitem em caso de erro; interrupções são contadas, não enviadas uma a uma.
 
 ## Compatibilidade
